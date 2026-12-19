@@ -20,11 +20,25 @@ See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 
 - **Frontend** (Next.js) → calls API via REST, streams from Object Storage
 - **API** (Nest.js) → business rules, auth, reads/writes DB, uploads to storage, publishes jobs to queue, sends emails
-- **Video Worker** (FFmpeg) → consumes jobs from queue, processes videos, updates DB and storage
+- **Video Worker** (second NestJS entrypoint + FFmpeg) → consumes jobs from queue, processes videos, updates DB and storage
 - **Database** (PostgreSQL) → users, channels, videos, comments, likes
-- **Object Storage** (S3/MinIO) → video files and thumbnails
-- **Message Queue** (TBD) → video processing job queue
+- **Object Storage** (S3-compatible, `storage` service) → video files and thumbnails
+- **Message Queue** (Redis + BullMQ, `redis` service) → video processing job queue
 - **Email Service** (SMTP) → account confirmation and password recovery
+
+## Videos (Phase 03)
+
+Upload, processing and delivery of videos. The API **never receives the video bytes**: it pre-registers a `DRAFT`, starts an S3 multipart upload and signs per-part URLs; the client `PUT`s the parts straight to the storage. Details and decisions: `docs/phases/phase-03-videos/` and `docs/decisions/technical-decisions-phase-03-videos.md`.
+
+- **Status lifecycle (DB):** `DRAFT → PROCESSING → READY | ERROR`. `error_reason` is one of `processing_failed`, `upload_abandoned`, `upload_incomplete`, `enqueue_failed`.
+- **Public URL:** each video has a random 11-char `public_id`; owner-only routes use the uuid `id`.
+- **Access rule:** the owner sees a video in any status; everyone else (including anonymous) only sees `READY`, otherwise `404 VIDEO_NOT_FOUND`.
+- **Endpoints** (`VideosController`): `POST /videos`, `POST /videos/:id/upload/parts`, `POST /videos/:id/upload/complete` (202), `DELETE /videos/:id/upload`, and the public `GET /videos/:publicId`, `/stream`, `/download` (302 to a presigned storage URL; the storage serves `Range`/`206`).
+- **Worker:** `src/main.worker.ts` + `WorkerModule` (no HTTP). `VideoProcessingProcessor` (queue `video-processing`: ffprobe + thumbnail, 3 attempts, exponential backoff, then `ERROR`) and `AbandonedUploadSweeperProcessor` (queue `video-maintenance`, repeatable job registered at boot; DRAFTs idle for `UPLOAD_ABANDON_AFTER_HOURS` become `ERROR` and their multipart is aborted).
+- **Modules** (`nestjs-project/src/`): `videos/`, `storage/` (S3 client, presigning), `queue/` (BullMQ), `media/` (ffprobe/ffmpeg), `worker/`.
+- **Compose services:** `storage` (S3-compatible, ports 9000/9001, bucket `videos` created by `storage-init`), `redis`, `worker` (`npm run start:worker:dev`). Hosts inside Compose are always the service names (`storage`, `redis`); `STORAGE_PUBLIC_ENDPOINT` is the one browser-facing host used to sign URLs.
+- **Env vars:** `STORAGE_ENDPOINT`, `STORAGE_PUBLIC_ENDPOINT`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`, `STORAGE_BUCKET`, `PRESIGN_TTL_SECONDS`, `REDIS_HOST`, `REDIS_PORT`, `VIDEO_MAX_SIZE_BYTES`, `VIDEO_PART_SIZE_BYTES`, `UPLOAD_ABANDON_AFTER_HOURS`, `SWEEP_INTERVAL_MS` (see `nestjs-project/.env.example`).
+- **Tests:** integration and e2e suites need the real `storage`, `redis` and `db`; the full-flow e2e (`test/videos-flow.e2e-spec.ts`) also needs the `worker` container up (`docker compose up -d`).
 
 ## Docker Networking
 

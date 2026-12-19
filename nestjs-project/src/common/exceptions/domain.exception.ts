@@ -48,3 +48,57 @@ export class TokenReuseDetectedException extends DomainException {
     );
   }
 }
+
+export class VideoNotFoundException extends DomainException {
+  constructor() {
+    super('VIDEO_NOT_FOUND', 404, 'Video not found');
+  }
+}
+
+export class VideoTooLargeException extends DomainException {
+  constructor(maxSizeBytes: number) {
+    super(
+      'VIDEO_TOO_LARGE',
+      413,
+      `Video exceeds the maximum size of ${maxSizeBytes} bytes`,
+    );
+  }
+}
+
+export class UnsupportedVideoTypeException extends DomainException {
+  constructor(contentType: string) {
+    super(
+      'UNSUPPORTED_VIDEO_TYPE',
+      415,
+      `Content type '${contentType}' is not supported`,
+    );
+  }
+}
+
+export class VideoInvalidStateException extends DomainException {
+  constructor(message = 'Video is not in a state that allows this operation') {
+    super('VIDEO_INVALID_STATE', 409, message);
+  }
+}
+
+export class UploadIncompleteException extends DomainException {
+  constructor(message = 'Upload could not be completed') {
+    super('UPLOAD_INCOMPLETE', 422, message);
+  }
+}
+
+export class InvalidUploadPartsException extends DomainException {
+  constructor(message: string) {
+    super('INVALID_UPLOAD_PARTS', 400, message);
+  }
+}
+
+export class VideoFileUnavailableException extends DomainException {
+  constructor() {
+    super(
+      'VIDEO_FILE_UNAVAILABLE',
+      409,
+      'The video file is not available for this video',
+    );
+  }
+}

@@ -12,6 +12,25 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+      redis:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    command: ["npm", "run", "start:worker:dev"]
+    volumes:
+      - .:/home/node/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
 
   db:
     image: postgres:17
@@ -33,4 +52,55 @@ services:
       - "1025:1025"
       - "8025:8025"
 
+  redis:
+    image: redis:7.4-alpine
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
+  # S3-compatible object storage (TD-02). Pinned fork of MinIO; the integration
+  # tests are the acceptance gate for this image.
+  storage:
+    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      - MINIO_ROOT_USER=${STORAGE_ACCESS_KEY:-streamtube}
+      - MINIO_ROOT_PASSWORD=${STORAGE_SECRET_KEY:-streamtube-secret}
+    volumes:
+      - storage-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/live || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # One-shot: creates the bucket and applies CORS so browsers can PUT parts
+  # directly and read the ETag header of each part.
+  storage-init:
+    image: amazon/aws-cli:2.22.0
+    depends_on:
+      storage:
+        condition: service_healthy
+    environment:
+      - AWS_ACCESS_KEY_ID=${STORAGE_ACCESS_KEY:-streamtube}
+      - AWS_SECRET_ACCESS_KEY=${STORAGE_SECRET_KEY:-streamtube-secret}
+      - AWS_DEFAULT_REGION=${STORAGE_REGION:-us-east-1}
+    volumes:
+      - ./docker/storage-cors.json:/cors.json:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        aws --endpoint-url http://storage:9000 s3api head-bucket --bucket ${STORAGE_BUCKET:-videos} 2>/dev/null \
+          || aws --endpoint-url http://storage:9000 s3api create-bucket --bucket ${STORAGE_BUCKET:-videos}
+        aws --endpoint-url http://storage:9000 s3api put-bucket-cors --bucket ${STORAGE_BUCKET:-videos} --cors-configuration file:///cors.json
+
+volumes:
+  redis-data:
+  storage-data:

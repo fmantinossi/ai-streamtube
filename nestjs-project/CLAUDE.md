@@ -34,6 +34,9 @@ docker compose exec nestjs-api npm run start:dev
 Services:
 - `nestjs-api` — NestJS API, port `3000`
 - `db` — PostgreSQL 17, port `5432`, database `streamtube`, user/password `streamtube`
+- `redis` — Redis 7.4 (BullMQ queues), port `6379`
+- `storage` — S3-compatible object storage, API `9000`, console `9001` (bucket `videos` and CORS created by the one-shot `storage-init`)
+- `worker` — second Nest entrypoint (`npm run start:worker:dev`) that consumes the video queues; has `ffmpeg`/`ffprobe` in the image
 
 All verification and teardown commands run on the **host machine**:
 
@@ -94,6 +97,24 @@ docker compose exec nestjs-api npm run test:e2e   # already configured
 Parallel execution causes FK violations, deadlocks, and cross-suite contamination because suites truncate or seed shared tables concurrently.
 
 During active development, run only the tests related to the file being changed (`npm test -- path/to/file.spec.ts`). Before declaring a task done, run the full suite — see the global `CLAUDE.md` → "Definition of Done (Technical)".
+
+## Videos Module (Phase 03)
+
+Overview, endpoints and rules live in the root `CLAUDE.md` → "Videos (Phase 03)". Backend-specific notes:
+
+- **Layout:** `src/videos/` (controller, `VideosService` for the upload flow, `VideosAccessService` for read/stream/download), `src/storage/` (`StorageService`), `src/queue/` (`QueueModule`, `VideoQueueService`), `src/media/` (`MediaToolsService`), `src/worker/` (processors, `SweeperSchedulerService`, `WorkerModule`), `src/main.worker.ts`.
+- **Two signing hosts:** `StorageService` has an internal client (`STORAGE_ENDPOINT`, used by the API/worker) and a public client (`STORAGE_PUBLIC_ENDPOINT`, used only to sign URLs for browsers). A presigned URL embeds its host, so inside tests that `fetch` a presigned URL from the container, set `process.env.STORAGE_PUBLIC_ENDPOINT = process.env.STORAGE_ENDPOINT` before building the Nest module (`test/helpers/videos-e2e.ts` does this).
+- **Worker commands:** `npm run start:worker` (compiled, `node dist/main.worker`) and `npm run start:worker:dev` (watch). Logs: `docker compose logs worker`. Stop with `docker compose stop worker` (graceful on `SIGTERM`).
+- **Migrations:** `videos` table via `CreateVideos` (generated with the TypeORM CLI; keep entity changes in sync and re-run `migration:generate` to confirm there is no diff).
+- **Fixture:** `src/test/fixtures/sample.mp4` (3s, h264+aac). The command that generated it is in `src/media/media-tools.service.integration-spec.ts`.
+- **Test commands:**
+
+```bash
+docker compose exec nestjs-api npm test -- --runInBand src/videos src/storage src/queue src/media src/worker
+docker compose exec nestjs-api npm run test:e2e -- test/videos        # videos-upload, videos-read, videos-flow
+```
+
+  `videos-flow.e2e-spec.ts` takes ~20s because the corrupted-video case waits for the real retry backoff.
 
 ## Long-running Processes
 

@@ -59,4 +59,12 @@ export class ChannelsService {
       );
     });
   }
+
+  /** Returns the id of the channel owned by the user, or `null` if none. */
+  async findIdByUserId(userId: string): Promise<string | null> {
+    const channel = await this.dataSource
+      .getRepository(Channel)
+      .findOne({ where: { user_id: userId }, select: { id: true } });
+    return channel?.id ?? null;
+  }
 }
