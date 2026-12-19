@@ -89,4 +89,19 @@ describe('ChannelsService (integration)', () => {
       expect(channels).toHaveLength(2);
     });
   });
+
+  describe('findIdByUserId', () => {
+    it('returns the id of the channel owned by the user', async () => {
+      const user = await createUser();
+      const channel = await channelsService.createChannel(user.id, user.email);
+
+      expect(await channelsService.findIdByUserId(user.id)).toBe(channel.id);
+    });
+
+    it('returns null when the user has no channel', async () => {
+      const user = await createUser();
+
+      expect(await channelsService.findIdByUserId(user.id)).toBeNull();
+    });
+  });
 });

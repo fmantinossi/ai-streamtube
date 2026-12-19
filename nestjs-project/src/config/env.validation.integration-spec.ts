@@ -6,6 +6,10 @@ const requiredEnv = {
   DB_NAME: 'db',
   JWT_SECRET: 'secret',
   JWT_REFRESH_SECRET: 'refresh-secret',
+  STORAGE_ENDPOINT: 'http://storage:9000',
+  STORAGE_ACCESS_KEY: 'key',
+  STORAGE_SECRET_KEY: 'secret',
+  REDIS_HOST: 'redis',
 };
 
 const validate = (env: Record<string, string>) =>

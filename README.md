@@ -45,9 +45,9 @@ O projeto é um monorepo baseado em containers Docker. Cada subprojeto sobe sua 
 - **API** (NestJS 11) — regras de negócio, autenticação (JWT + refresh token rotation), envio de e-mails e acesso ao banco.
 - **Database** (PostgreSQL 17) — usuários, canais e tokens de autenticação.
 - **Email Service** (Mailpit) — captura os e-mails transacionais (confirmação de conta e recuperação de senha) em uma UI local.
-- **Video Worker** (FFmpeg) — processamento de vídeos *(planejado — Fase 03)*.
-- **Object Storage** (S3/MinIO) — arquivos de vídeo e thumbnails *(planejado — Fase 03)*.
-- **Message Queue** — fila de processamento de vídeos *(planejado — Fase 03)*.
+- **Video Worker** (NestJS + FFmpeg) — segundo entrypoint da mesma base de código; consome a fila, extrai duração/metadata e thumbnail e limpa uploads abandonados.
+- **Object Storage** (S3-compatível, fork do MinIO) — arquivos de vídeo e thumbnails; o upload vai direto do cliente para o storage por URLs pré-assinadas.
+- **Message Queue** (Redis + BullMQ) — fila de processamento de vídeos.
 
 O diagrama de arquitetura completo (C4) está em `docs/diagrams/software-arch.mermaid`.
 
@@ -124,7 +124,7 @@ Sufixos: `*.test.ts(x)` (unitário), `*.integration.test.ts(x)` (Route Handlers 
 
 ## ✅ Funcionalidades implementadas
 
-**Fase 01 — Configuração base** e **Fase 02 — Autenticação** estão concluídas (backend + frontend).
+**Fase 01 — Configuração base** e **Fase 02 — Autenticação** estão concluídas (backend + frontend). A **Fase 03 — Upload e Processamento de Vídeos** está concluída no backend (a interface fica para as fases seguintes).
 
 ### Autenticação (Fase 02)
 
@@ -150,6 +150,22 @@ Telas e Route Handlers BFF (`next-frontend`):
 - `app/api/auth/{signup,login,logout,forgot-password}` — proxy same-origin para a API.
 
 Segurança: senhas com **Argon2**, **JWT** com `JwtAuthGuard` global (opt-out via `@Public()`), **rotação de refresh token** com detecção de reuso, **rate limiting** (`ThrottlerGuard`) nos endpoints de auth, e sessão no navegador via **iron-session** (cookies HTTP-only).
+
+### Upload e processamento de vídeos (Fase 03)
+
+Upload de até **10 GB** sem que o arquivo passe pela API: a API só pré-cadastra o vídeo (`DRAFT`) e assina URLs; o cliente envia as partes (multipart S3) direto ao storage. Ao concluir, o vídeo entra na fila e o **worker** extrai duração, metadata e thumbnail. Ciclo de vida: `DRAFT → PROCESSING → READY | ERROR`. Cada vídeo tem uma URL pública única de 11 caracteres (`publicId`).
+
+| Método & Rota | Descrição |
+|---------------|-----------|
+| `POST /videos` | Pré-cadastro (`DRAFT`) e início do multipart (JWT) |
+| `POST /videos/:id/upload/parts` | URLs pré-assinadas das partes (JWT, dono) |
+| `POST /videos/:id/upload/complete` | Conclui o multipart, vai a `PROCESSING` e enfileira (`202`) |
+| `DELETE /videos/:id/upload` | Cancela o upload |
+| `GET /videos/:publicId` | Metadados e status (público; não-donos só veem `READY`) |
+| `GET /videos/:publicId/stream` | `302` para URL pré-assinada; o storage atende `Range`/`206` |
+| `GET /videos/:publicId/download` | `302` com `Content-Disposition: attachment` |
+
+Falhas de processamento têm 3 tentativas com backoff exponencial e terminam em `ERROR`. Rascunhos sem atividade por 48h são marcados `ERROR` (`upload_abandoned`) e o multipart é abortado.
 
 ## 🛠️ Estrutura do Projeto
 
@@ -195,7 +211,7 @@ green-field-ia-project/
 |------|-----------|--------|
 | **01** | Configuração Base do Projeto | ✅ Concluída |
 | **02** | Cadastro, Login e Gerenciamento de Conta | ✅ Concluída |
-| **03** | Upload e Processamento de Vídeos | ⏳ Planejada |
+| **03** | Upload e Processamento de Vídeos | ✅ Concluída (backend) |
 | **04** | Gerenciamento de Vídeos e Canal | ⏳ Planejada |
 | **05** | Página de Visualização do Vídeo | ⏳ Planejada |
 | **06** | Interações Sociais (Likes, Comentários, Inscrições) | ⏳ Planejada |
